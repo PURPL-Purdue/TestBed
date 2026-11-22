@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-
+from rocketcea.cea_obj import CEA_Obj
 
 ########################################
 #geometric properties
@@ -11,11 +11,14 @@ throatThick =
 throatChanDia = 
 chamberID = 
 chamberThick = 
+chamberLen = 
 chamberChanDia = 
 exitID = 
 
-eps = exitID / throatID
-ctr = chamberID / throatID
+eps = (exitID / throatID) ** 2
+ctr = (chamberID / throatID) ** 2
+ctrLen = 
+
 roc = 
 engLen = 
 channelCount = 54
@@ -34,6 +37,10 @@ Pc = 200 #psi
 of = 1.0
 ambient = 14.7 #psi
 
+initWaterTemp = 
+initWaterPressure =
+
+cea_fac = CEA_Obj(oxName=ox, fuelName=fuel, fac_CR = ctr)
 
 ########################################
 #Conversions
@@ -47,31 +54,90 @@ gphtoMdotWater =
 #Fluid and Material Property Equations
 ########################################
 
-#7175 yield as function of time
+def localwater(Temp, Press):
+    #water dynamic visco as a funtion of T
+    
+    #water Thermal conduct as a funtion of T
 
-#water dynamic visco as a funtion of T
+    #water density as a funtion of T
 
-#7175 conductivity as funtion of T
+    #water cp as a funtion of T
 
+    #water Tsat as a funtion of p
+    return{
+    }
+
+
+def localmaterial(Thermal):
+    T = Thermal['Hw']
+
+    #7175 yield as function of T
+    yield = 
+
+    #7175 E as function of T
+    E = 
+
+    #7175 alpha as function of T
+    alpha = 
+
+    #7175 conductivity as funtion of T
+    k = 
+
+    #7175 Poisson's as funtion of T    
+    nu = 
+    
+    return{ 'yield': yield, 'E': E, 'alpha': alpha, 'k': k, 'poisson': nu
+    }
+
+
+def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThick, throatChanDia, chamberChanDia, chamberLen, ctrLen, roc):
+
+    supersonic = 0
+  
+    if location < chamberLen:
+        localHwallID = chamberID
+        localCwallID = chamberID - 2 * chamberThick
+        localWallThick = chamberThick
+        localChanDia = chamberChanDia
+
+    elif location < (chamberLen + ctrLen):
+        localHwallID = 
+        localCwallID = 
+        localWallThick = 
+        localChanDia = 
+
+    elif location >= (chamberLen + ctrLen):
+        supersonic = 1
+
+        localHwallID =
+        localCwallID =
+        localWallThick =
+        localChanDia =
+
+    else:
+        print("Error: Location is out of bounds.")
+        localHwallID = 0
+        localCwallID = 0
+        localWallThick = 0
+        localChanDia = 0
+
+    
+    return{"localHwallID": localHwallID, "localCwallID": localCwallID, "localWallThick": localWallThick, "localChanDia": localChanDia, "supersonic": supersonic
+    }
 
 
 ########################################
 #Local Fluid Elements
 ########################################
-
-#local gas Element
-gasElement = []
-
-#local fluid element
-waterElement = []
-
-
+def fluidprops():
+    
+    
+    
+    return{
+    }
 
 
-########################################
-#CEA for gas properties
-########################################
-def fac_CEA(ox, fuel, of, ctr, eps, pc, location):
+def gasprops(ox, fuel, of, ctr, eps, pc, location):
     
 
 
@@ -88,11 +154,40 @@ def fac_CEA(ox, fuel, of, ctr, eps, pc, location):
 ########################################
 #1Dlocal Thermal
 ########################################
-def localThermal():
+def localThermal(fluidprops, gasprops):
     
     
     
-    return{
+    return{'tHw': Thw, 'tCw': Tcw, 'q': q, 'dTwater': dTwater
+    }
+
+########################################
+#1Dlocal Structural
+########################################
+def localStructural(Thermal, Geometry, localmaterial, localPwater, localTwater):
+    #Identifiers
+    Thw = Thermal['Thw']
+    Tcw = Thermal['Tcw']
+
+    localWallThick = Geometry['localWallThick']
+    R = Geometry['localHwallID'] / 2
+
+    E = localmaterial['E']
+    alpha = localmaterial['alpha']
+    poisson = localmaterial['poisson']
+    
+
+
+    #stress calcs
+    hoopStress = ((Pc - waterPressure) * R) / localWallThick
+    HWThermalStress = -(E * alpha * (Thw - Tcw) / (2 *(1 - poisson)))
+
+    totalStress = hoopStress + HWThermalStress
+
+    #Darcy drop
+    dPwater = 
+
+    return{'totalStress': totalStress, 'dPwater': dPwater
     }
 
 
@@ -118,22 +213,41 @@ def graphsNdata():
 ########################################
 print("Starting analysis...")
 location = 0
+localPWater = initWaterPressure
+localTWater = initWaterTemp
+
 x = []
 GasTemp = []
 ColdwallT = []
 HotwallT = []
 heatflux = []
+waterTemp = []
+waterPressure = []
+wallStress = []
 
 
+while location <= engLen:
+    Geometry = localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThick, throatChanDia, chamberChanDia)
+    fluidprops = localwater(localTWater, localPWater)
+    gasprops = gasprops(ox, fuel, of, ctr, eps, Pc, location)
+    Thermal = localThermal(fluidprops, gasprops)
+    materialprops = localmaterial(Thermal)
+    Structural = localStructural(Thermal, Geometry, materialprops, localPWater, localTWater)
 
-while location < engLen:
-    fluidprops = localwater()
-    gasprops = fac_CEA()
-    localthermal = localThermal(fluidprops, gasprops)
+    #Data Saving
     x.append(location)
-    GasTemp.append(T)
-    ColdwallT.append(Tcw)
-    HotwallT.append(Thw)
-    heatflux.append(q)
+    GasTemp.append(gasprops['T'])
+    ColdwallT.append(Thermal['Tcw'])
+    HotwallT.append(Thermal['Thw'])
+    heatflux.append(Thermal['q'])
+    waterTemp.append(localTWater)
+    waterPressure.append(localPWater)
+    wallStress.append(Structural['totalStress'])
+
+    #Stepping
+    localTWater += Thermal['dTwater']
+    localPWater += Structural['dPwater']
     location += step
-print("")
+
+print("Analysis Complete.")
+graphsNdata(x, GasTemp, ColdwallT, HotwallT, heatflux, waterTemp, waterPressure, wallStress)
