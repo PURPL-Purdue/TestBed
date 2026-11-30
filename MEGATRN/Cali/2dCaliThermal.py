@@ -5,7 +5,6 @@ from rocketcea.cea_obj import CEA_Obj
 ########################################
 #geometric properties
 ########################################
-
 throatID = 
 throatThick = 
 throatChanDia = 
@@ -45,7 +44,6 @@ cea_fac = CEA_Obj(oxName=ox, fuelName=fuel, fac_CR = ctr)
 ########################################
 #Conversions
 ########################################
-
 gphtoMdotWater = 
 
 
@@ -55,16 +53,27 @@ gphtoMdotWater =
 ########################################
 
 def localwater(Temp, Press):
-    #water dynamic visco as a funtion of T
-    
-    #water Thermal conduct as a funtion of T
+
+    t_celsius = Temp - 273.15
+
+    #water dynamic visco as a funtion of T https://srd.nist.gov/jpcrdreprint/1.555581.pdf
+    dt = 20.0 - t_celsius
+    exponent = (dt / (t_celsius + 96.0)) * (1.2378 - 1.303e-3 * dt + 3.06e-6 * (dt**2) + 2.55e-8 * (dt**3))
+    mu_uPa_s = 1002.0 * (10.0**exponent)
+
+    #water Thermal conduct as a funtion of T https://www.nist.gov/system/files/documents/srd/jpcrd493.pdf
+    k = 0.6065 * (-1.48445 + 4.12292 * ((t_celsius + 273.15) / 298.15) - 1.63866 * (((t_celsius + 273.15) / 298.15) ** 2))
 
     #water density as a funtion of T
+    rho = 1000 #incomp
 
-    #water cp as a funtion of T
+    #water cp as a funtion of T https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=2 
+    cp = (-203.6060 + 1523.290 * (Temp / 1000.0) - 3196.413 * ((Temp / 1000.0) ** 2) + 2474.455 * ((Temp / 1000.0) ** 3) + 3.855326 / ((Temp / 1000.0) ** 2)) / 0.01801528
 
     #water Tsat as a funtion of p
-    return{
+
+
+    return{'mu': mu_uPa_s, 'k': k, 'rho': rho, 'cp': cp
     }
 
 
@@ -179,7 +188,7 @@ def localStructural(Thermal, Geometry, localmaterial, localPwater, localTwater):
 
 
     #stress calcs
-    hoopStress = ((Pc - waterPressure) * R) / localWallThick
+    hoopStress = ((Pc - localPwater) * R) / localWallThick
     HWThermalStress = -(E * alpha * (Thw - Tcw) / (2 *(1 - poisson)))
 
     totalStress = hoopStress + HWThermalStress
