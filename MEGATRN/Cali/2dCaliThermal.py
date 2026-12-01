@@ -1,7 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from rocketcea.cea_obj import CEA_Obj
-
+from rocketcea.cea_obj_w_units import CEA_Obj
 ########################################
 #geometric properties
 ########################################
@@ -35,12 +34,18 @@ thrust = 900 #lbf
 Pc = 200 #psi
 of = 1.0
 ambient = 14.7 #psi
+roomtemp = 70
 
 initWaterTemp = 
 initWaterPressure =
 
-cea_fac = CEA_Obj(oxName=ox, fuelName=fuel, fac_CR = ctr)
 
+cea = CEA_Obj(
+    oxName=ox, fuelName=fuel, fac_CR=ctr,
+    cstar_units='m/s', pressure_units='psia', temperature_units='K',
+    sonic_velocity_units='m/s', density_units='kg/m^3',
+    specific_heat_units='J/kg-K', viscosity_units='poise',
+    thermal_cond_units='W/cm-degC')
 ########################################
 #Conversions
 ########################################
@@ -77,11 +82,10 @@ def localwater(Temp, Press):
     }
 
 
-def localmaterial(Thermal):
-    T = Thermal['Hw']
+def localmaterial(T):
 
     #7175 yield as function of T
-    yield = 
+    yield_stren = 
 
     #7175 E as function of T
     E = 
@@ -95,12 +99,13 @@ def localmaterial(Thermal):
     #7175 Poisson's as funtion of T    
     nu = 
     
-    return{ 'yield': yield, 'E': E, 'alpha': alpha, 'k': k, 'poisson': nu
+    return{ 'yield_stren': yield_stren, 'E': E, 'alpha': alpha, 'k': k, 'poisson': nu
     }
 
 
 def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThick, throatChanDia, chamberChanDia, chamberLen, ctrLen, roc):
 
+    identifier = 0
     supersonic = 0
   
     if location < chamberLen:
@@ -108,20 +113,32 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         localCwallID = chamberID - 2 * chamberThick
         localWallThick = chamberThick
         localChanDia = chamberChanDia
+        identifier = 1
 
     elif location < (chamberLen + ctrLen):
         localHwallID = 
         localCwallID = 
         localWallThick = 
         localChanDia = 
+        identifier = 2
 
-    elif location >= (chamberLen + ctrLen):
+    elif location == (chamberLen + ctrLen):
         supersonic = 1
 
         localHwallID =
         localCwallID =
         localWallThick =
         localChanDia =
+        identifier = 3
+
+    elif location > (chamberLen + ctrLen):
+        supersonic = 1
+    
+        localHwallID =
+        localCwallID =
+        localWallThick =
+        localChanDia =
+        identifier = 4
 
     else:
         print("Error: Location is out of bounds.")
@@ -131,80 +148,240 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         localChanDia = 0
 
     
-    return{"localHwallID": localHwallID, "localCwallID": localCwallID, "localWallThick": localWallThick, "localChanDia": localChanDia, "supersonic": supersonic
+    return{"localHwallID": localHwallID, "localCwallID": localCwallID, "localWallThick": localWallThick, "localChanDia": localChanDia, "supersonic": supersonic, "identifier": identifier
     }
 
 
 ########################################
 #Local Fluid Elements
 ########################################
-def fluidprops():
-    
-    
-    
-    return{
-    }
+def gasprops(ox, fuel, of, ctr, eps, pc, location, identifier, cea, localwallid):
+    Isp, cstar, Tcomb, ch_mw, ch_gamma = cea.get_IvacCstrTc_ChmMwGam(Pc=pc, MR=of, eps=eps)
+    rho_throat = cea.get_Densities(Pc=pc, MR=of, eps=eps)[1]
+    vel_throat = cea.get_SonicVelocities(Pc=pc, MR=of, eps=eps)[1]
+    mdot = rho_throat * vel_throat * np.pi * (throatID / 2) ** 2
 
-
-def gasprops(ox, fuel, of, ctr, eps, pc, location):
+    if identifier == 1:
+        localtemp = cea.get_Temperatures(Pc=pc, MR=of, eps=eps)[0]
+        localrho = cea.get_Densities(Pc=pc, MR=of, eps=eps)[0]
+        
+        ch_mach = cea.get_Chamber_MachNumber(Pc=pc, MR=of, fac_CR=ctr)
+        ch_sonic = cea.get_Chamber_SonicVel(Pc=pc, MR=of, eps=eps)
+        localvel = ch_mach * ch_sonic
+        
+        localcp, localmu, localK, localPR = cea.get_Chamber_Transport(Pc=pc, MR=of, eps=eps)
     
+    elif identifier == 2:
+        Rlocal = localwallid / 2
+        
+        Alocal = np.pi * (Rlocal ** 2)
+        localeps = Alocal / ((throatID / 2) ** 2 * np.pi)
 
+        #Progress fraction from Chamber (0.0) to Throat (1.0) based on area ratio
+        # At chamber: localeps == ctr -> frac = 0.0
+        # At throat:  localeps == 1.0 -> frac = 1.0
+        frac = (ctr - localeps) / (ctr - 1.0)
 
+        #[0] (chamber) and [1] (throat) arrays from cea_fac
+        temps = cea.get_Temperatures(Pc=pc, MR=of, eps=eps)
+        rhos = cea.get_Densities(Pc=pc, MR=of, eps=eps)
+        ch_trans = cea.get_Chamber_Transport(Pc=pc, MR=of, eps=eps)
+        tht_trans = cea.get_Throat_Transport(Pc=pc, MR=of, eps=eps)
+
+        #Interpolate
+        localtemp = temps[0] + frac * (temps[1] - temps[0])
+        localrho = rhos[0] + frac * (rhos[1] - rhos[0])
+        localvel = mdot / (localrho * Alocal)
+        localcp = ch_trans[0] + frac * (tht_trans[0] - ch_trans[0])
+        localmu = ch_trans[1] + frac * (tht_trans[1] - ch_trans[1])
+        localK  = ch_trans[2] + frac * (tht_trans[2] - ch_trans[2])
+        localPR = ch_trans[3] + frac * (tht_trans[3] - ch_trans[3])
+    
+    elif identifier == 3:
+        localtemp = cea.get_Temperatures(Pc=pc, MR=of, eps=eps)[1]
+        localrho = cea.get_Densities(Pc=pc, MR=of, eps=eps)[1]
+        
+        # Mach = 1.0 at the throat, so local velocity equals throat sonic velocity
+        localvel = cea.get_SonicVelocities(Pc=pc, MR=of, eps=eps)[1]
+        
+        localcp, localmu, localK, localPR = cea.get_Throat_Transport(Pc=pc, MR=of, eps=eps)
+    
+    else:
+        Rlocal = localwallid / 2
+        
+        Alocal = np.pi * Rlocal ** 2
+        localeps = Alocal / ((throatID / 2) ** 2 * np.pi)
+
+        localtemp = cea.get_Temperatures(Pc=pc, MR=of, eps=localeps)[2]
+        localrho = cea.get_Densities(Pc=pc, MR=of, eps=localeps)[2]
+        
+        exit_mach = cea.get_MachNumber(Pc=pc, MR=of, eps=localeps)
+        exit_sonic = cea.get_SonicVelocities(Pc=pc, MR=of, eps=localeps)[2]
+        localvel = exit_mach * exit_sonic
+        
+        localcp, localmu, localK, localPR = cea.get_Exit_Transport(Pc=pc, MR=of, eps=localeps)
+        
+
+    localmu = localmu * 0.1     # Convert poise to Pa-s
+    localK = localK * 100.0     # Convert W/cm-degC to W/m-K
 
 
     return {
-        'cstar': cstar, 'Isp': Isp, 'Ve': Ve, 'Cf': Cf, 
         'mdot': mdot, 'localtemp': localtemp, 'localdensity': localrho, 
         'localvel': localvel, 'localcp': localcp, 'localmu': localmu, 
-        'local_k': localK, 'localPR': localPR, 'ch_gamma': ch_gamma,
+        'local_k': localK, 'localPR': localPR, 'cstar': cstar, 'ch_gamma': ch_gamma
     }
 
 
 ########################################
 #1Dlocal Thermal
 ########################################
-def localThermal(fluidprops, gasprops):
+def localThermal(fluidprops, gasproperties, Geometry, localTWater):
+    materialprops = localmaterial(roomtemp)
+    WallConductivity = materialprops["k"]
+
+    GasTemp = gasproperties['localtemp']                  # K
+    GasDensity = gasproperties['localdensity']            # kg/m^3
+    GasVelocity = gasproperties['localvel']               # m/s
+    GasDynamicViscosity = gasproperties['localmu']        # Pa-s
+    GasSpecificHeat = gasproperties['localcp']            # J/kg-K
+    GasThermalConductivity = gasproperties['local_k']     # W/m-K
+    GasPr = gasproperties['localPR']                      # dimensionless
+    Gamma = gasproperties['ch_gamma']                     # dimensionless
+    Cstar = gasproperties['cstar']                        # m/s
+
+    WaterTemp = localTWater                               # K
+    WaterDensity = fluidprops['rho']                      # kg/m^3
+    WaterDynamicViscosity = fluidprops['mu'] * 1e-6       # Convert uPa-s from localwater() to Pa-s
+    WaterSpecificHeat = fluidprops['cp']                  # J/kg-K
+    WaterThermalConductivity = fluidprops['k']            # W/m-K
+
+    LocalDia = Geometry['localHwallID']                   # m
+    LocalWallThick = Geometry['localWallThick']           # m
+    LocalChannelDia = Geometry['localChanDia']            # m
+    identifier = Geometry['identifier']
     
+    #(Pc in Pa: 200 psi = 1.379e6 Pa)
+    Pc_Pa = Pc * 6894.757 if Pc < 10000 else Pc           # Auto-convert psi to Pa if needed
+    ThroatArea = np.pi * ((throatID / 2.0) ** 2)          # m^2
+    LocalArea = np.pi * ((LocalDia / 2.0) ** 2)           # m^2
+
+    #dittus
+    WaterMassflow = PumpRate * WaterDensity * 0.0000010515  # kg/s (from GPH)
+    WaterPr = (WaterSpecificHeat * WaterDynamicViscosity) / WaterThermalConductivity
     
-    
-    return{'tHw': Thw, 'tCw': Tcw, 'q': q, 'dTwater': dTwater
+    WaterVelocity = WaterMassflow / (channelCount * (np.pi * ((LocalChannelDia / 2.0) ** 2)) * WaterDensity)
+    ReWater = (WaterDensity * WaterVelocity * LocalChannelDia) / WaterDynamicViscosity
+    WaterNusselts = 0.023 * (ReWater ** 0.8) * (WaterPr ** 0.4)
+    WaterTransferCoeff = (WaterNusselts * WaterThermalConductivity) / LocalChannelDia
+
+    Tolerance = 0.1
+    omega = 0.6
+
+    if identifier == 1:
+        ReGas = (GasDensity * GasVelocity * LocalDia) / GasDynamicViscosity
+        GasNusselts = 0.023 * (ReGas ** 0.8) * (GasPr ** 0.3)
+        GasTransferCoeff = (GasNusselts * GasThermalConductivity) / LocalDia
+
+        q = (GasTemp - WaterTemp) / (1.0 / GasTransferCoeff + LocalWallThick / WallConductivity + 1.0 / WaterTransferCoeff)
+        Thw = GasTemp - (q / GasTransferCoeff)
+        Tcw = WaterTemp + (q / WaterTransferCoeff)
+
+    else:
+        if identifier == 3:
+            Mach_local = 1.0
+        else:
+            # Speed of sound a = sqrt(gamma * R_specific * T); or fallback via continuity/Bartz
+            # Using energy relation from stagnation chamber temperature T0:
+            # T0 / T_local = 1 + (gamma - 1)/2 * M^2  -->  M = sqrt(2/(gamma - 1) * (T0/T_local - 1))
+            T_stag = GasTemp + (GasVelocity ** 2) / (2.0 * GasSpecificHeat)
+            Mach_local = np.sqrt(max(0.0, (2.0 / (Gamma - 1.0)) * ((T_stag / GasTemp) - 1.0)))
+
+        HotWallTemp = (GasTemp + WaterTemp) / 2.0
+        PrevHotWallTemp = 0.0
+        IterationCount = 0
+
+        while abs(HotWallTemp - PrevHotWallTemp) > Tolerance:
+            PrevHotWallTemp = HotWallTemp
+            
+            sigma = ((0.5 * (HotWallTemp / GasTemp) * (1.0 + ((Gamma - 1.0) / 2.0) * (Mach_local ** 2)) + 0.5) ** (0.8 - omega / 5.0) * (1.0 + ((Gamma - 1.0) / 2.0) * (Mach_local ** 2)) ** (omega / 5.0)) ** -1.0
+            
+            GasTransferCoeff = ((0.026 / (throatID ** 0.2)) * ((GasDynamicViscosity ** 0.2) * GasSpecificHeat / (GasPr ** 0.6)) * ((Pc_Pa / Cstar) ** 0.8) * ((throatID / roc) ** 0.1) * ((ThroatArea / LocalArea) ** 0.9) * sigma)
+            
+            q = (GasTemp - WaterTemp) / (1.0 / GasTransferCoeff + LocalWallThick / WallConductivity + 1.0 / WaterTransferCoeff)
+            HotWallTemp = GasTemp - (q / GasTransferCoeff)
+            
+            IterationCount += 1
+            if IterationCount > 1000:
+                break
+
+        Thw = HotWallTemp
+        Tcw = WaterTemp + (q / WaterTransferCoeff)
+
+    slice_surface_area = np.pi * LocalDia * step
+    Q_dot_slice = q * slice_surface_area  # Watts (J/s)
+    dTwater = Q_dot_slice / (WaterMassflow * WaterSpecificHeat)  # Kelvin rise per step
+
+    return {
+        'Thw': Thw,
+        'Tcw': Tcw,
+        'q': q,
+        'dTwater': dTwater,
+        'WaterVelocity': WaterVelocity,
+        'hg': GasTransferCoeff,
+        'hc': WaterTransferCoeff
     }
 
 ########################################
 #1Dlocal Structural
 ########################################
-def localStructural(Thermal, Geometry, localmaterial, localPwater, localTwater):
-    #Identifiers
+def localStructural(Thermal, Geometry, localPwater, localTwater, fluidprops):
     Thw = Thermal['Thw']
     Tcw = Thermal['Tcw']
+    WaterVelocity = Thermal['WaterVelocity']          # m/s
 
-    localWallThick = Geometry['localWallThick']
-    R = Geometry['localHwallID'] / 2
+    localWallThick = Geometry['localWallThick']       # m
+    R = Geometry['localHwallID'] / 2.0                # m
+    LocalChannelDia = Geometry['localChanDia']        # m
 
-    E = localmaterial['E']
-    alpha = localmaterial['alpha']
-    poisson = localmaterial['poisson']
-    
+    mat = localmaterial(Thw)
+    E = mat['E']
+    alpha = mat['alpha']
+    poisson = mat['poisson']
 
+    WaterDensity = fluidprops['rho']                  # kg/m^3
+    WaterDynamicViscosity = fluidprops['mu'] * 1e-6   # Convert uPa-s to Pa-s
 
-    #stress calcs
     hoopStress = ((Pc - localPwater) * R) / localWallThick
-    HWThermalStress = -(E * alpha * (Thw - Tcw) / (2 *(1 - poisson)))
-
+    HWThermalStress = -(E * alpha * (Thw - Tcw) / (2.0 * (1.0 - poisson)))
     totalStress = hoopStress + HWThermalStress
 
-    #Darcy drop
-    dPwater = 
+    ReWater = (WaterDensity * WaterVelocity * LocalChannelDia) / WaterDynamicViscosity
+    
+    # Surface roughness of cooling channel in meters (1.5e-6 m for machined aluminum)
+    roughness = 1.5e-6  
+    
+    if ReWater > 2300:
+        # Haaland explicit turbulent friction factor
+        f = (-1.8 * np.log10(((roughness / LocalChannelDia) / 3.7) ** 1.11 + (6.9 / ReWater))) ** -2.0
+    else:
+        f = 64.0 / max(ReWater, 1.0)
 
-    return{'totalStress': totalStress, 'dPwater': dPwater
+    # Darcy-Weisbach pressure drop in Pascals (Pa)
+    dP_Pa = f * (step / LocalChannelDia) * (0.5 * WaterDensity * (WaterVelocity ** 2))
+
+    dPwater = -(dP_Pa / 6894.757)
+
+    return { 'totalStress': totalStress, 'dPwater': dPwater
     }
+
 
 
 
 ########################################
 #Displays
 ########################################
-def graphsNdata():
+def graphsNdata(x, GasTemp, ColdwallT, HotwallT, heatflux, waterTemp, waterPressure, wallStress):
     #graph of engine contour with pressure display
 
     #graph of engine contour with hotwall and coldwall T
@@ -236,16 +413,15 @@ wallStress = []
 
 
 while location <= engLen:
-    Geometry = localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThick, throatChanDia, chamberChanDia)
-    fluidprops = localwater(localTWater, localPWater)
-    gasprops = gasprops(ox, fuel, of, ctr, eps, Pc, location)
-    Thermal = localThermal(fluidprops, gasprops)
-    materialprops = localmaterial(Thermal)
-    Structural = localStructural(Thermal, Geometry, materialprops, localPWater, localTWater)
+    Geometry = localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThick, throatChanDia, chamberChanDia, chamberLen, ctrLen, roc)
+    fluidprops = localwater(localTWater, localPWater, Geometry["identifier"])
+    gasproperties = gasprops(ox, fuel, of, ctr, eps, Pc, location, Geometry["identifier"], cea, Geometry["localHwallID"])
+    Thermal = localThermal(fluidprops, gasproperties, Geometry, localTWater)
+    Structural = localStructural(Thermal, Geometry, localPWater, localTWater, fluidprops)
 
     #Data Saving
     x.append(location)
-    GasTemp.append(gasprops['T'])
+    GasTemp.append(gasproperties['localtemp'])
     ColdwallT.append(Thermal['Tcw'])
     HotwallT.append(Thermal['Thw'])
     heatflux.append(Thermal['q'])
