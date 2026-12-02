@@ -4,21 +4,26 @@ from rocketcea.cea_obj_w_units import CEA_Obj
 ########################################
 #geometric properties
 ########################################
-throatID = 
-throatThick = 
-throatChanDia = 
-chamberID = 
-chamberThick = 
-chamberLen = 
-chamberChanDia = 
-exitID = 
+#convert to metric plz from cad specifically
+IN_TO_M = 0.0254
+
+
+throatID = 2.07 * IN_TO_M#in
+throatThick = 0.049 * IN_TO_M #in
+throatChanDia = 0.049 * IN_TO_M #in
+chamberID = 4.21 * IN_TO_M #in
+chamberThick = 0.098 * IN_TO_M #in
+chamberLen = 9.49 * IN_TO_M #in
+chamberChanDia = 0.118 * IN_TO_M #in
+exitID = 3.4 * IN_TO_M #in
 
 eps = (exitID / throatID) ** 2
 ctr = (chamberID / throatID) ** 2
 ctrLen = 
+divergingLen = 
 
-roc = 
-engLen = 
+roc = 0.0395
+engLen = chamberLen + ctrLen + divergingLen
 channelCount = 54
 
 
@@ -49,7 +54,7 @@ cea = CEA_Obj(
 ########################################
 #Conversions
 ########################################
-gphtoMdotWater = 
+#gphtoMdotWater = 
 
 
 
@@ -76,30 +81,44 @@ def localwater(Temp, Press):
     cp = (-203.6060 + 1523.290 * (Temp / 1000.0) - 3196.413 * ((Temp / 1000.0) ** 2) + 2474.455 * ((Temp / 1000.0) ** 3) + 3.855326 / ((Temp / 1000.0) ** 2)) / 0.01801528
 
     #water Tsat as a funtion of p
+    Tsat = 100 #C
 
-
-    return{'mu': mu_uPa_s, 'k': k, 'rho': rho, 'cp': cp
+    return{'mu': mu_uPa_s, 'k': k, 'rho': rho, 'cp': cp, "Tsat": Tsat
     }
 
 
-def localmaterial(T):
+def localmaterial(T_kelvin):
+    T = (T_kelvin - 273.15) * 1.8 + 32
 
     #7175 yield as function of T
-    yield_stren = 
+    roomtempYield = 70000 #psi
+    yieldpercent = 7 + 97 / (1 + np.e ** (.015 * (T - 388)))
+    yield_stren = yieldpercent * roomtempYield
 
     #7175 E as function of T
-    E = 
+    roomTempE = 10400000 #psi
+    Epercent = 108.24 - 6.00 * np.e ** (0.0038 * T)
+    E = Epercent * roomTempE
 
     #7175 alpha as function of T
-    alpha = 
+    alpha = -0.00000081 * T ** 2 + 0.00387 * T + 12.05 #10e-6 in in F 
 
     #7175 conductivity as funtion of T
-    k = 
+    k = -0.0000457 * T ** 2 + 0.0506 * T + 72.42 #BTUft hr degf
 
     #7175 Poisson's as funtion of T    
-    nu = 
+    nu = 0.33
+
+    #Convert BTU/hr-ft-F to W/m-K
+    k_SI = k * 1.730735  
     
-    return{ 'yield_stren': yield_stren, 'E': E, 'alpha': alpha, 'k': k, 'poisson': nu
+    alpha_SI = alpha * 1e-6 * 1.8  
+    
+    #Convert psi to Pascals
+    E_SI = E * 6894.757
+    yield_stren_SI = yield_stren * 6894.757
+    
+    return{ 'yield_stren': yield_stren_SI, 'E': E_SI, 'alpha': alpha_SI, 'k': k_SI, 'poisson': nu
     }
 
 
@@ -116,6 +135,7 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         identifier = 1
 
     elif location < (chamberLen + ctrLen):
+        #contracting
         localHwallID = 
         localCwallID = 
         localWallThick = 
@@ -123,15 +143,17 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         identifier = 2
 
     elif location == (chamberLen + ctrLen):
+        #Throat
         supersonic = 1
 
-        localHwallID =
-        localCwallID =
-        localWallThick =
-        localChanDia =
+        localHwallID = throatID
+        localCwallID = throatID + throatThick
+        localWallThick = throatThick
+        localChanDia = throatChanDia
         identifier = 3
 
     elif location > (chamberLen + ctrLen):
+        #diverging
         supersonic = 1
     
         localHwallID =
