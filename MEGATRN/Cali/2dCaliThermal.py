@@ -13,14 +13,14 @@ throatThick = 0.049 * IN_TO_M #in
 throatChanDia = 0.049 * IN_TO_M #in
 chamberID = 4.21 * IN_TO_M #in
 chamberThick = 0.098 * IN_TO_M #in
-chamberLen = 9.49 * IN_TO_M #in
+chamberLen = 240.5 #mm
 chamberChanDia = 0.118 * IN_TO_M #in
 exitID = 3.4 * IN_TO_M #in
 
 eps = (exitID / throatID) ** 2
 ctr = (chamberID / throatID) ** 2
-ctrLen = 
-divergingLen = 
+ctrLen = 66.3546 #mm
+divergingLen = 53.85 #mm
 
 roc = 0.0395
 engLen = chamberLen + ctrLen + divergingLen
@@ -41,8 +41,8 @@ of = 1.0
 ambient = 14.7 #psi
 roomtemp = 70
 
-initWaterTemp = 
-initWaterPressure =
+initWaterTemp = 60 #F
+initWaterPressure = 14.7 #psi
 
 
 cea = CEA_Obj(
@@ -135,11 +135,24 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         identifier = 1
 
     elif location < (chamberLen + ctrLen):
-        #contracting
-        localHwallID = 
-        localCwallID = 
-        localWallThick = 
-        localChanDia = 
+        # Contracting section
+        # x is axial distance from the start of contraction (mm), ranging from 0 to ctrLen
+        x = location - chamberLen
+        frac_x = x / ctrLen
+
+        # Piecewise cubic outputs radius in mm; multiply by 2 for diameter and divide by 1000 for meters
+        localHwallID = 2.0 * (
+            -7.560264353e-5 * x**3 - 0.0128475741 * x**2 + 0.02138564569 * x + 53.5
+            if x <= 32.5975
+            else -0.0004112185861 * x**3 + 0.07471523164 * x**2 - 4.617397987 * x + 123.2938412
+        ) / 1000.0
+
+        # Linear decrease from chamber values to throat values (already in meters)
+        localWallThick = chamberThick + frac_x * (throatThick - chamberThick)
+        localChanDia = chamberChanDia + frac_x * (throatChanDia - chamberChanDia)
+
+        # Outer diameter of the hot wall (cold-wall inner diameter)
+        localCwallID = localHwallID + 2.0 * localWallThick
         identifier = 2
 
     elif location == (chamberLen + ctrLen):
@@ -153,13 +166,28 @@ def localGeometry(location, throatID, chamberID, exitID, throatThick, chamberThi
         identifier = 3
 
     elif location > (chamberLen + ctrLen):
-        #diverging
+        # Diverging section
+        # x is axial distance from the throat (mm), ranging from 0 to divergingLen
+        x = location - (chamberLen + ctrLen)
+        frac_x = min(max(x / divergingLen, 0.0), 1.0)
         supersonic = 1
-    
-        localHwallID =
-        localCwallID =
-        localWallThick =
-        localChanDia =
+
+        # Piecewise cubic outputs radius in mm (26.35 mm at x=0 -> 43.50 mm at x=53.85 mm)
+        R_mm = (
+            0.001031115781 * x**3 + 0.03814798405 * x**2 + 0.004566679765 * x + 26.35
+            if x <= 4.6979
+            else 2.441569137e-6 * x**3 - 0.00223148859 * x**2 + 0.4520734643 * x + 25.24550046
+        )
+
+        # Convert radius in mm to inner diameter in meters
+        localHwallID = (2.0 * R_mm) / 1000.0
+
+        # Linear increase from throat values (x=0) back to chamber values (x=divergingLen)
+        localWallThick = throatThick + frac_x * (chamberThick - throatThick)
+        localChanDia = throatChanDia + frac_x * (chamberChanDia - throatChanDia)
+
+        # Outer diameter of the hot wall (cold-wall inner diameter)
+        localCwallID = localHwallID + 2.0 * localWallThick
         identifier = 4
 
     else:
@@ -403,16 +431,123 @@ def localStructural(Thermal, Geometry, localPwater, localTwater, fluidprops):
 ########################################
 #Displays
 ########################################
-def graphsNdata(x, GasTemp, ColdwallT, HotwallT, heatflux, waterTemp, waterPressure, wallStress):
-    #graph of engine contour with pressure display
+# def graphsNdata(x, GasTemp, ColdwallT, HotwallT, heatflux, waterTemp, waterPressure, wallStress):
+#     #graph of engine contour with pressure display
 
-    #graph of engine contour with hotwall and coldwall T
+#     #graph of engine contour with hotwall and coldwall T
 
-    #graph of engine contour with fluid temperature
+#     #graph of engine contour with fluid temperature
 
-    #graph of engine contour with heatflux through channels
+#     #graph of engine contour with heatflux through channels
     
-    return{
+#     return{
+#     }
+
+def graphsNdata(x, GasTemp, ColdwallT, HotwallT, heatflux, waterTemp, waterPressure, wallStress):
+    x_arr = np.array(x)
+    heatflux_MW = np.array(heatflux) / 1e6      # Convert W/m^2 to MW/m^2
+    wallStress_MPa = np.array(wallStress) / 1e6 # Convert Pa to MPa
+
+    # Reconstruct inner wall radius (mm) across x for the engine contour overlay
+    contour_r_mm = np.array([
+        localGeometry(
+            loc, throatID, chamberID, exitID, throatThick, chamberThick,
+            throatChanDia, chamberChanDia, chamberLen, ctrLen, roc
+        )['localHwallID'] * 500.0
+        for loc in x_arr
+    ])
+
+    def add_contour(ax):
+        ax_c = ax.twinx()
+        ax_c.plot(x_arr, contour_r_mm, color='dimgray', linestyle='--', linewidth=1.2, label='Wall Contour')
+        ax_c.fill_between(x_arr, 0, contour_r_mm, color='gray', alpha=0.08)
+        ax_c.set_ylabel('Inner Radius (mm)', color='dimgray')
+        ax_c.tick_params(axis='y', labelcolor='dimgray')
+        ax_c.set_ylim(0, np.max(contour_r_mm) * 1.25)
+        return ax_c
+
+    fig, axes = plt.subplots(3, 2, figsize=(14, 12), sharex=True)
+    fig.suptitle('Regenerative Cooling 1D Thermal & Structural Analysis', fontsize=14, fontweight='bold')
+
+    # 1. Engine contour with coolant pressure display
+    ax1 = axes[0, 0]
+    add_contour(ax1)
+    ax1.plot(x_arr, waterPressure, color='tab:blue', linewidth=2, label='Coolant Pressure')
+    ax1.set_ylabel('Coolant Pressure (psi)', color='tab:blue')
+    ax1.tick_params(axis='y', labelcolor='tab:blue')
+    ax1.set_title('Coolant Pressure vs. Engine Contour')
+    ax1.grid(True, alpha=0.3)
+
+    # 2. Engine contour with hot-wall and cold-wall temperatures
+    ax2 = axes[0, 1]
+    add_contour(ax2)
+    ax2.plot(x_arr, HotwallT, color='tab:red', linewidth=2, label='Hot-Wall Temp ($T_{hw}$)')
+    ax2.plot(x_arr, ColdwallT, color='tab:orange', linewidth=2, label='Cold-Wall Temp ($T_{cw}$)')
+    ax2.set_ylabel('Wall Temperature (K)')
+    ax2.set_title('Hot-Wall & Cold-Wall Temperatures vs. Engine Contour')
+    ax2.legend(loc='upper left')
+    ax2.grid(True, alpha=0.3)
+
+    # 3. Engine contour with coolant fluid temperature
+    ax3 = axes[1, 0]
+    add_contour(ax3)
+    ax3.plot(x_arr, waterTemp, color='tab:cyan', linewidth=2, label='Coolant Temp')
+    ax3.set_xlabel('Axial Location (mm)')
+    ax3.set_ylabel('Coolant Temperature (K)', color='tab:cyan')
+    ax3.tick_params(axis='y', labelcolor='tab:cyan')
+    ax3.set_title('Coolant Temperature vs. Engine Contour')
+    ax3.grid(True, alpha=0.3)
+
+    # 4. Engine contour with heat flux through channels
+    ax4 = axes[1, 1]
+    add_contour(ax4)
+    ax4.plot(x_arr, heatflux_MW, color='tab:purple', linewidth=2, label='Heat Flux')
+    ax4.set_xlabel('Axial Location (mm)')
+    ax4.set_ylabel('Heat Flux (MW/m²)', color='tab:purple')
+    ax4.tick_params(axis='y', labelcolor='tab:purple')
+    ax4.set_title('Heat Flux vs. Engine Contour')
+    ax4.grid(True, alpha=0.3)
+
+    # 5. Engine contour with total wall stress
+    ax5 = axes[2, 0]
+    add_contour(ax5)
+    ax5.plot(x_arr, wallStress_MPa, color='tab:green', linewidth=2, label='Total Wall Stress')
+    ax5.set_xlabel('Axial Location (mm)')
+    ax5.set_ylabel('Total Stress (MPa)', color='tab:green')
+    ax5.tick_params(axis='y', labelcolor='tab:green')
+    ax5.set_title('Wall Stress vs. Engine Contour')
+    ax5.grid(True, alpha=0.3)
+
+    # 6. Summary callout panel in bottom-right slot
+    ax6 = axes[2, 1]
+    ax6.axis('off')
+    summary_text = (
+        f"Peak Summary\n"
+        f"{'-'*32}\n"
+        f"Max Hot-Wall Temp:   {np.max(HotwallT):.1f} K\n"
+        f"Max Cold-Wall Temp:  {np.max(ColdwallT):.1f} K\n"
+        f"Peak Heat Flux:      {np.max(heatflux_MW):.2f} MW/m²\n"
+        f"Coolant Temp Rise:   {waterTemp[-1] - waterTemp[0]:.1f} K\n"
+        f"Coolant Pressure Drop: {waterPressure[0] - waterPressure[-1]:.2f} psi\n"
+        f"Peak Compressive Stress: {np.min(wallStress_MPa):.1f} MPa\n"
+        f"Peak Tensile Stress:     {np.max(wallStress_MPa):.1f} MPa"
+    )
+    ax6.text(
+        0.05, 0.5, summary_text, transform=ax6.transAxes,
+        fontsize=11, verticalalignment='center', family='monospace',
+        bbox=dict(boxstyle='round,pad=0.6', facecolor='whitesmoke', edgecolor='lightgray')
+    )
+
+    plt.tight_layout()
+    plt.show()
+
+    return {
+        'max_Thw_K': float(np.max(HotwallT)),
+        'max_Tcw_K': float(np.max(ColdwallT)),
+        'peak_heatflux_MW_m2': float(np.max(heatflux_MW)),
+        'coolant_dT_K': float(waterTemp[-1] - waterTemp[0]),
+        'coolant_dP_psi': float(waterPressure[0] - waterPressure[-1]),
+        'max_abs_stress_MPa': float(np.max(np.abs(wallStress_MPa)))
     }
 
 
